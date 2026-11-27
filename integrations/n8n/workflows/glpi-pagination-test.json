@@ -1,0 +1,299 @@
+{
+  "id": "glpiReadAllSmoke",
+  "name": "GLPI Read-only Pagination Test",
+  "active": false,
+  "nodes": [
+    {
+      "id": "d16adf2e-bd09-4c77-98b8-73a1c18abd92",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ad5576ed-4b5e-48d9-8969-0dac80ba3424",
+      "name": "Init Session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        200,
+        0
+      ],
+      "parameters": {
+        "url": "https://glpi.samator.com/apirest.php/initSession",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "devGlpiInit",
+          "name": "Development GLPI init"
+        }
+      }
+    },
+    {
+      "id": "31efcc06-922a-43b6-a534-37b16e73e2f7",
+      "name": "Get Tickets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        400,
+        0
+      ],
+      "parameters": {
+        "url": "https://glpi.samator.com/apirest.php/Ticket",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 20000,
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "range",
+                    "value": "={{ ($pageCount * 100) + '-' + ($pageCount * 100 + 99) }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ Number(($response.headers['content-range'] || '').split('/')[0].split('-')[1]) + 1 >= Number(($response.headers['content-range'] || '').split('/')[1]) || $response.body.length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 100,
+              "requestInterval": 200
+            }
+          }
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Session-Token",
+              "value": "={{ $('Init Session').first().json.session_token }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "devGlpiApp",
+          "name": "Development GLPI app"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "4165c4c7-399d-487a-9df9-9c162483a34e",
+      "name": "Map Tickets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "jsCode": "if ($input.all().length >= 10000) throw new Error('Pagination safety limit reached; increase only after audit');\nconst status={1:'Baru',2:'Diproses - ditugaskan',3:'Diproses - direncanakan',4:'Menunggu',5:'Selesai',6:'Ditutup'}; const priority={1:'Sangat rendah',2:'Rendah',3:'Sedang',4:'Tinggi',5:'Sangat tinggi',6:'Mayor'};\nreturn $input.all().map(item=>{const t=item.json;if(!Number.isInteger(t.id))throw new Error('Invalid GLPI ticket response');return {json:{ticket_id:String(t.id),judul:t.name||'',status:status[t.status]||String(t.status),prioritas:priority[t.priority]||String(t.priority),tanggal_dibuat:t.date||'',terakhir_diubah:t.date_mod||'',tanggal_selesai:t.solvedate||'',url_tiket:\"https://glpi.samator.com\"+'/front/ticket.form.php?id='+t.id,synced_at:new Date().toISOString()}}});"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "381f42cb-2d8b-4279-9109-5b0a4ad8634d",
+      "name": "Kill Session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        0
+      ],
+      "parameters": {
+        "url": "https://glpi.samator.com/apirest.php/killSession",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Session-Token",
+              "value": "={{ $('Init Session').first().json.session_token }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "devGlpiApp",
+          "name": "Development GLPI app"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "executeOnce": true
+    },
+    {
+      "id": "d7a177f6-1e0a-4535-a544-0faf7924cbeb",
+      "name": "Restore Tickets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $('Map Tickets').all();"
+      }
+    },
+    {
+      "id": "bfb92f3a-99cb-4a67-a8d6-729073919541",
+      "name": "Cleanup Failed Read",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        600,
+        240
+      ],
+      "parameters": {
+        "url": "https://glpi.samator.com/apirest.php/killSession",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Session-Token",
+              "value": "={{ $('Init Session').first().json.session_token }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "devGlpiApp",
+          "name": "Development GLPI app"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "320bf6bc-c3b5-4812-a045-9e2357e0a7e2",
+      "name": "Read Failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        800,
+        240
+      ],
+      "parameters": {
+        "errorMessage": "GLPI fetch/mapping failed; check execution and cleanup status"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Init Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init Session": {
+      "main": [
+        [
+          {
+            "node": "Get Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Tickets": {
+      "main": [
+        [
+          {
+            "node": "Map Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cleanup Failed Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map Tickets": {
+      "main": [
+        [
+          {
+            "node": "Kill Session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cleanup Failed Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kill Session": {
+      "main": [
+        [
+          {
+            "node": "Restore Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cleanup Failed Read": {
+      "main": [
+        [
+          {
+            "node": "Read Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "pinData": {}
+}

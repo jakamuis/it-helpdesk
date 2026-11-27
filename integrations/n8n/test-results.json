@@ -1,0 +1,20 @@
+{
+  "date": "2026-11-27",
+  "host": "glpisvr",
+  "n8n": "2.49.8",
+  "glpi_host_session": "PASS",
+  "sqlite_backup_integrity": "PASS",
+  "n8n_health": "PASS",
+  "n8n_import_credentials": "PASS",
+  "n8n_smoke_20": "PASS",
+  "n8n_pagination": {
+    "status": "PASS",
+    "tickets": 241,
+    "unique_ids": 241,
+    "expected_at_audit": 241
+  },
+  "google_read": "PASS",
+  "google_test_tab_create": "BLOCKED: HTTP 403 insufficient write permission",
+  "sheets_upsert_repeat_update": "BLOCKED: requires writable test spreadsheet",
+  "production_cutover": "NOT PERFORMED"
+}

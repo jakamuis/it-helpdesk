@@ -1,0 +1,327 @@
+{
+  "id": "glpiSheetsTestManual",
+  "name": "GLPI to Sheets TEST - Manual",
+  "active": false,
+  "nodes": [
+    {
+      "id": "a93954ab-39b7-4deb-be06-f90cd5d2e17d",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "98a5c44b-d6e7-4aa9-be8d-4a6b83d80841",
+      "name": "Init Session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        200,
+        0
+      ],
+      "parameters": {
+        "url": "https://glpi.samator.com/apirest.php/initSession",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "devGlpiInit",
+          "name": "Development GLPI init"
+        }
+      }
+    },
+    {
+      "id": "7127b7f3-00dc-45ea-8ed6-ed0a0bb44391",
+      "name": "Get Tickets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        400,
+        0
+      ],
+      "parameters": {
+        "url": "https://glpi.samator.com/apirest.php/Ticket?range=0-19",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Session-Token",
+              "value": "={{ $('Init Session').first().json.session_token }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "devGlpiApp",
+          "name": "Development GLPI app"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "bc99bde0-4dfd-4295-a997-25452ddbf124",
+      "name": "Map Tickets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const status={1:'Baru',2:'Diproses - ditugaskan',3:'Diproses - direncanakan',4:'Menunggu',5:'Selesai',6:'Ditutup'}; const priority={1:'Sangat rendah',2:'Rendah',3:'Sedang',4:'Tinggi',5:'Sangat tinggi',6:'Mayor'};\nreturn $input.all().map(item=>{const t=item.json;if(!Number.isInteger(t.id))throw new Error('Invalid GLPI ticket response');return {json:{ticket_id:String(t.id),judul:t.name||'',status:status[t.status]||String(t.status),prioritas:priority[t.priority]||String(t.priority),tanggal_dibuat:t.date||'',terakhir_diubah:t.date_mod||'',tanggal_selesai:t.solvedate||'',url_tiket:\"https://glpi.samator.com\"+'/front/ticket.form.php?id='+t.id,synced_at:new Date().toISOString()}}});"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e99840f9-c279-4543-8170-c7b19397f66c",
+      "name": "Kill Session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        0
+      ],
+      "parameters": {
+        "url": "https://glpi.samator.com/apirest.php/killSession",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Session-Token",
+              "value": "={{ $('Init Session').first().json.session_token }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "devGlpiApp",
+          "name": "Development GLPI app"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "executeOnce": true
+    },
+    {
+      "id": "4bb30414-91c2-423a-a43e-8e063ed8822a",
+      "name": "Restore Tickets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $('Map Tickets').all();"
+      }
+    },
+    {
+      "id": "3bfccb08-d80f-4130-a977-13e18d36e879",
+      "name": "Cleanup Failed Read",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        600,
+        240
+      ],
+      "parameters": {
+        "url": "https://glpi.samator.com/apirest.php/killSession",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Session-Token",
+              "value": "={{ $('Init Session').first().json.session_token }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "devGlpiApp",
+          "name": "Development GLPI app"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "09a6c956-cbc7-4c39-9171-56996cf11d5c",
+      "name": "Read Failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        800,
+        240
+      ],
+      "parameters": {
+        "errorMessage": "GLPI fetch/mapping failed; check execution and cleanup status"
+      }
+    },
+    {
+      "id": "6673d21f-5013-421f-99be-f48bca3f8582",
+      "name": "Upsert TEST Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "1PyLMINlMTow2wHkj8T7EkfuXDvN6GtFzlSCG7JX0bgg",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "GLPI_TICKETS_TEST",
+          "mode": "name"
+        },
+        "dataMode": "autoMapInputData",
+        "columnToMatchOn": "ticket_id",
+        "options": {
+          "valueInputMode": "RAW"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "devGoogleSheets",
+          "name": "Development Google Sheets"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Init Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init Session": {
+      "main": [
+        [
+          {
+            "node": "Get Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Tickets": {
+      "main": [
+        [
+          {
+            "node": "Map Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cleanup Failed Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map Tickets": {
+      "main": [
+        [
+          {
+            "node": "Kill Session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cleanup Failed Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kill Session": {
+      "main": [
+        [
+          {
+            "node": "Restore Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cleanup Failed Read": {
+      "main": [
+        [
+          {
+            "node": "Read Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Tickets": {
+      "main": [
+        [
+          {
+            "node": "Upsert TEST Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "pinData": {}
+}
