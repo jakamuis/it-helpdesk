@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/ticketfeed.class.php';
+require_once __DIR__ . '/ticketscope.class.php';
 class PluginLayananitView
 {
     public static function h($v): string { return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
@@ -14,7 +15,7 @@ class PluginLayananitView
         $links = ['dashboard' => ['Dashboard Tiket','ti-home'], 'incident' => ['Incident','ti-ticket'],
             'request' => ['Request IT','ti-clipboard-check'], 'Computer' => ['Computer','ti-device-desktop'],
             'Monitor' => ['Monitor','ti-device-desktop'], 'Printer' => ['Printer','ti-printer'], 'users' => ['Manajemen User','ti-users'], 'report' => ['Reporting','ti-chart-bar'], 'more' => ['Fitur Lainnya','ti-apps']];
-        echo '<link rel="stylesheet" href="' . $h(Plugin::getWebDir('layananit') . '/public/app.css?v=20261118') . '"><div class="lti"><aside class="lti-sidebar"><a class="lti-brand" href="' . $h(self::url()) . '"><img class="lti-logo" src="' . $h(Plugin::getWebDir('layananit') . '/public/samator-logo.png') . '" alt="Samator" width="190" height="34"><span>IT Helpdesk</span></a><nav aria-label="Navigasi Layanan TI">';
+        echo '<link rel="stylesheet" href="' . $h(Plugin::getWebDir('layananit') . '/public/app.css?v=20261120') . '"><div class="lti"><aside class="lti-sidebar"><a class="lti-brand" href="' . $h(self::url()) . '"><img class="lti-logo" src="' . $h(Plugin::getWebDir('layananit') . '/public/samator-logo.png') . '" alt="Samator" width="190" height="34"><span>IT Helpdesk</span></a><nav aria-label="Navigasi Layanan TI">';
         foreach ($links as $key => [$label,$icon]) {
             if ($key === 'users' && !Session::haveRight('user', READ)) { continue; }
             if ($key === 'Computer') {
@@ -44,7 +45,7 @@ class PluginLayananitView
         echo '<aside class="lti-ticket-alerts" aria-live="polite" data-ticket-feed="' . self::h($web . '/front/ticket-feed.php')
             . '" data-after="' . PluginLayananitTicketFeed::baseline() . '" data-view="' . self::h($page)
             . '" data-ticket-url="' . self::h(self::native('/front/ticket.form.php?id=')) . '"></aside>';
-        echo '<script src="' . self::h($web . '/public/ticket-feed.js?v=1') . '" defer></script>';
+        echo '<script src="' . self::h($web . '/public/ticket-feed.js?v=20261120') . '" defer></script>';
     }
 
     public static function footer(): void { echo '<footer class="lti-footer">Layanan TI · Data mengikuti hak akses dan entity GLPI.</footer></div></main></div>'; }
@@ -141,40 +142,104 @@ class PluginLayananitView
         Search::showList('Ticket', $params);
     }
 
-    public static function incidentQueue(): void
+    public static function incidentQueue(string $scope, array $rows): void
     {
-        if (!Ticket::canView()) { return; }
-        $data = Search::getDatas('Ticket', ['criteria' => [['field' => 14, 'searchtype' => 'equals', 'value' => Ticket::INCIDENT_TYPE]],
-            'start' => 0, 'list_limit' => 8, 'sort' => 2, 'order' => 'DESC'], [1,2,12,3]);
-        $details = PluginLayananitTicketFeed::visible(array_map('intval', array_column($data['data']['rows'] ?? [], 'id')));
-        echo '<section class="lti-card lti-incident" data-live-incidents><div class="lti-section"><h2>Antrean Incident</h2><a href="' . self::h(self::url('incident')) . '">Lihat semua →</a></div><div class="lti-scroll"><table><thead><tr><th>Nomor / judul</th><th>Status</th><th>Prioritas</th></tr></thead><tbody>';
-        foreach (array_slice($data['data']['rows'] ?? [], 0, 8) as $row) {
-            $raw = $row['raw'];
+        $filters = http_build_query([
+            'criteria' => PluginLayananitTicketScope::criteria($scope, PluginLayananitTicketScope::ACTIVE),
+            'is_deleted' => 0,
+            'reset' => 'reset',
+            'sort' => 2,
+            'order' => 'DESC',
+        ]);
+        echo '<section class="lti-card lti-incident" data-live-incidents><div class="lti-section"><h2>Antrean Incident</h2><a href="'
+            . self::h(self::url('incident') . '&' . $filters) . '">Lihat semua →</a></div>'
+            . '<div class="lti-scroll"><table><thead><tr><th>Nomor / judul</th><th>Status</th><th>Prioritas</th>'
+            . '<th>Tim Penanganan</th><th>PIC</th><th>Level</th></tr></thead><tbody>';
+        $ticket = new Ticket();
+        $hasRows = false;
+        foreach ($rows as $row) {
             $id = (int) $row['id'];
+            if (!$ticket->can($id, READ) || !empty($ticket->fields['is_deleted'])) {
+                continue;
+            }
+            $hasRows = true;
+            $fields = $ticket->fields;
             $link = '<a href="' . self::h(self::native('/front/ticket.form.php?id=' . $id)) . '">#' . $id . '</a>';
-            echo '<tr><td>' . PluginLayananitTicketFormat::cell($link, (string) ($raw['ITEM_Ticket_1'] ?? ''), $details[$id] ?? null) . '</td><td><span class="lti-badge lti-status-' . (int) ($raw['ITEM_Ticket_12'] ?? 1) . '">' . self::h(Ticket::getStatus((int) ($raw['ITEM_Ticket_12'] ?? 1))) . '</span></td><td>' . self::h(Ticket::getPriorityName((int) ($raw['ITEM_Ticket_3'] ?? 3))) . '</td></tr>';
+            $status = (int) $fields['status'];
+            $groups = self::assignmentNames($ticket->getGroups(CommonITILActor::ASSIGN), 'groups_id',
+                static fn(int $id) => Dropdown::getDropdownName('glpi_groups', $id));
+            $users = self::assignmentNames($ticket->getUsers(CommonITILActor::ASSIGN), 'users_id',
+                static fn(int $id) => getUserName($id));
+            echo '<tr><td>' . PluginLayananitTicketFormat::cell($link, $fields['name'], PluginLayananitTicketFormat::describe($fields))
+                . '</td><td><span class="lti-badge lti-status-' . $status . '">' . self::h(Ticket::getStatus($status))
+                . '</span></td><td>' . self::h(Ticket::getPriorityName((int) $fields['priority']))
+                . '</td><td>' . self::h($groups) . '</td><td>' . self::h($users) . '</td><td>—</td></tr>';
         }
-        if (empty($data['data']['rows'])) { echo '<tr><td colspan="3">Tidak ada Incident yang dapat diakses.</td></tr>'; }
-        echo '</tbody></table></div><p class="lti-muted">Delapan Incident terbaru dalam cakupan akses Anda.</p></section>';
+        if (!$hasRows) {
+            $message = 'Tidak ada Incident aktif dalam cakupan ini.';
+            if ($scope === 'team') {
+                $message = PluginLayananitTicketScope::hasTeam()
+                    ? 'Tidak ada tiket aktif untuk tim Anda' : 'Anda belum tergabung dalam tim';
+            }
+            echo '<tr><td colspan="6">' . self::h($message) . '</td></tr>';
+        }
+        echo '</tbody></table></div><p class="lti-muted">Maksimal delapan Incident aktif terbaru.</p></section>';
     }
+
+    private static function assignmentNames(array $actors, string $key, callable $label): string
+    {
+        $names = [];
+        foreach (array_unique(array_column($actors, $key)) as $id) {
+            if ($id > 0 && ($name = $label((int) $id))) {
+                $names[] = $name;
+            }
+        }
+        return $names ? implode(', ', $names) : '—';
+    }
+
+    public static function ticketSummary(string $scope, array $active): void
+    {
+        $canView = Ticket::canView();
+        $count = static function (string $filter, array $statuses) use ($scope, $active, $canView): string {
+            if (!$canView) { return '—'; }
+            $data = $filter === $scope && $statuses === PluginLayananitTicketScope::ACTIVE
+                ? $active : PluginLayananitTicketScope::search($filter, $statuses);
+            return (string) ($data['totalcount'] ?? 0);
+        };
+        echo '<nav class="lti-actions lti-scopes" aria-label="Cakupan tiket">';
+        foreach (PluginLayananitTicketScope::LABELS as $key => $label) {
+            $selected = $key === $scope;
+            echo '<a class="lti-button' . ($selected ? '' : ' secondary') . '"'
+                . ($selected ? ' aria-current="page"' : '') . ' href="' . self::h(self::url() . '&scope=' . $key)
+                . '">' . $label . ' · <span data-ticket-count="'
+                . $key . '">' . $count($key, PluginLayananitTicketScope::ACTIVE) . '</span></a>';
+        }
+        echo '</nav><div class="lti-summary">';
+        $cards = [
+            ['Tiket Aktif', 'ti-ticket', PluginLayananitTicketScope::ACTIVE],
+            ['Baru', 'ti-file', [1]],
+            ['Diproses', 'ti-refresh', [2, 3]],
+            ['Menunggu', 'ti-clock', [4]],
+            ['Selesai', 'ti-circle-check', [5, 6]],
+        ];
+        foreach ($cards as $key => [$label, $icon, $statuses]) {
+            echo '<div class="lti-card lti-stat"><i aria-hidden="true" class="ti ' . $icon . '"></i><div><span>'
+                . $label . '</span><strong data-ticket-count="status-' . $key . '">' . $count($scope, $statuses)
+                . '</strong></div></div>';
+        }
+        echo '</div>';
+    }
+
     public static function dashboard(): void
     {
         echo '<div class="lti-title"><div><h1>Dashboard Tiket</h1><p>Pantau antrean dan penanganan layanan TI.</p></div><div class="lti-actions"><a class="lti-button" href="' . self::h(self::native('/front/ticket.form.php')) . '">＋ Buat Incident</a><a class="lti-button secondary" href="' . self::h(self::native('/plugins/itrequest/front/index.php?tab=new')) . '">Buat Request</a></div></div>';
-        echo '<div class="lti-summary">';
-        foreach (['Tiket Aktif' => [1,2,3,4], 'Baru' => [1], 'Diproses' => [2,3], 'Menunggu' => [4], 'Selesai' => [5,6]] as $label => $statuses) {
-            $count = null;
-            if (Ticket::canView()) {
-                $criteria = [['field' => 14, 'searchtype' => 'equals', 'value' => Ticket::INCIDENT_TYPE]];
-                $states = [];
-                foreach ($statuses as $status) { $states[] = ['link' => 'OR', 'field' => 12, 'searchtype' => 'equals', 'value' => $status]; }
-                $criteria[] = ['link' => 'AND', 'criteria' => $states];
-                $data = Search::getDatas('Ticket', ['criteria' => $criteria, 'start' => 0, 'list_limit' => 1, 'is_deleted' => 0], [2]);
-                $count = (int) ($data['data']['totalcount'] ?? 0);
-            }
-            echo '<div class="lti-card lti-stat"><i aria-hidden="true" class="ti ' . (['Tiket Aktif'=>'ti-ticket','Baru'=>'ti-file','Diproses'=>'ti-refresh','Menunggu'=>'ti-clock','Selesai'=>'ti-circle-check'][$label]) . '"></i><div><span>' . $label . '</span><strong>' . ($count === null ? '—' : self::h($count)) . '</strong></div></div>';
+        $scope = PluginLayananitTicketScope::selected($_GET['scope'] ?? null);
+        $active = Ticket::canView() ? PluginLayananitTicketScope::search($scope, PluginLayananitTicketScope::ACTIVE, 8) : [];
+        self::ticketSummary($scope, $active);
+        echo '<div class="lti-dashboard-grid"><div class="lti-primary">';
+        if (Ticket::canView()) {
+            self::incidentQueue($scope, $active['rows'] ?? []);
         }
-        echo '</div><div class="lti-dashboard-grid"><div class="lti-primary">';
-        self::incidentQueue();
         self::requests('');
         echo '</div><aside class="lti-secondary">';
         echo '<section class="lti-card lti-incident"><h2>Inventaris ' . self::h(Dropdown::getDropdownName('glpi_entities', (int) ($_SESSION['glpiactive_entity'] ?? 0))) . '</h2><div class="lti-actions">';

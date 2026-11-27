@@ -7,6 +7,7 @@ import re
 import html
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from media import attach_media
 from intake import confirmation, extract, identity_only, title
 from webhook import incoming_message, start_webhook
 from status_notifier import StatusNotifier
@@ -310,8 +311,22 @@ def _is_greeting(message):
     }
 
 
+def _is_report_opening(message):
+    normalized = re.sub(r"[\W_]+", " ", message.casefold()).strip()
+    return normalized in {
+        "lapor", "lapor lagi", "mau lapor", "mau lapor lagi", "ingin lapor",
+        "buat laporan", "laporan baru", "buat laporan baru", "mau buat laporan",
+        "buat tiket", "tiket baru", "buat tiket baru",
+    }
+
+
 def _send_welcome_once(conn, chat_id):
-    if get_active_conversation(conn, chat_id):
+    active = get_active_conversation(conn, chat_id)
+    if active and active["glpi_ticket_id"]:
+        send_whatsapp(chat_id, (
+            f"Halo 👋 Tiket Anda #{active['glpi_ticket_id']} masih tercatat.\n\n"
+            "Silakan kirim detail tambahan atau pertanyaan terkait kendala Anda."
+        ))
         return
     reply = (
         "Halo 👋 Selamat datang di IT Helpdesk.\n\n"
@@ -320,7 +335,8 @@ def _send_welcome_once(conn, chat_id):
         "Kami akan mencatat laporan Anda dan mengirimkan nomor tiketnya."
     )
     send_whatsapp(chat_id, reply)
-    create_conversation(conn, chat_id, "", "welcomed")
+    if not active:
+        create_conversation(conn, chat_id, "", "welcomed")
 
 
 def get_ticket_status(session_token, ticket_id):
@@ -373,13 +389,13 @@ def _classify(chat_id, message, conversation_id, ticket_id):
         print(f"[AI TRIAGE] {type(exc).__name__}")
 
 
-def _process_chat_message(sender_name, sender_id, message_body, msg_id):
+def _process_chat_message(sender_name, sender_id, message_body, msg_id, media=None):
     # The polling and optional webhook entry points share a single writer.
     with _intake_lock:
-        return _process_message(sender_name, sender_id, message_body, msg_id)
+        return _process_message(sender_name, sender_id, message_body, msg_id, media)
 
 
-def _process_message(sender_name, sender_id, message, msg_id):
+def _process_message(sender_name, sender_id, message, msg_id, media=None):
     conn = _get_conn()
     token = None
     try:
@@ -388,7 +404,12 @@ def _process_message(sender_name, sender_id, message, msg_id):
             return True
         if not is_message_retry_due(conn, msg_id):
             return False
-        if _is_greeting(message):
+        if media is None and _is_report_opening(message):
+            active = get_active_conversation(conn, sender_id)
+            if active:
+                update_conversation(conn, active["conversation_id"], {"expires_at": time.time() - 1})
+            _send_welcome_once(conn, sender_id)
+        elif media is None and _is_greeting(message):
             _send_welcome_once(conn, sender_id)
         elif status not in _REMOTE_WRITE_STATUSES:
             set_message_status(conn, msg_id, sender_id, "received")
@@ -398,7 +419,7 @@ def _process_message(sender_name, sender_id, message, msg_id):
             if active and active["status"] == "welcomed":
                 opening = json.loads(active["collected_fields"] or "{}").get("opening", {})
                 provided = identity_only(message)
-                if provided:
+                if provided and media is None:
                     update_conversation(conn, active["conversation_id"], {
                         "collected_fields": {"opening": {**opening, **provided}},
                     })
@@ -446,6 +467,9 @@ def _process_message(sender_name, sender_id, message, msg_id):
                 update_conversation(conn, conversation_id, {"collected_fields": {"intake": fields}})
                 reply = confirmation(ticket_id, fields)
                 conn.execute("INSERT INTO intake_replies VALUES (?, ?)", (msg_id, reply))
+            if media is not None:
+                attach_media(GLPI_URL, APP_TOKEN, token, ticket_id, msg_id, media,
+                             WAHA_URL, WAHA_API_KEY, (3.05, GLPI_TIMEOUT_SECONDS))
             set_message_status(conn, msg_id, sender_id, "ticket_created_or_updated")
             conn.commit()
             if reply and AI_TRIAGE_ENABLED:

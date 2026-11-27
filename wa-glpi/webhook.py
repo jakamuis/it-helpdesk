@@ -16,9 +16,15 @@ def incoming_message(message, profile=None):
     if isinstance(message_id, dict):
         message_id = message_id.get("_serialized")
     body = message.get("body")
+    media = message.get("media") if message.get("hasMedia") else None
+    if message.get("hasMedia") and not isinstance(media, dict):
+        media = {}
+    if media is not None and (body is None or isinstance(body, str) and not body.strip()):
+        body = "Lampiran WhatsApp"
     if not isinstance(message_id, str) or not message_id or not isinstance(body, str) or not body.strip():
         return None
-    return (profile, sender, body.strip(), message_id)
+    result = (profile, sender, body.strip(), message_id)
+    return (*result, media) if media is not None else result
 
 
 def handle_event(event, process):

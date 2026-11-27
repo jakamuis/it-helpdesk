@@ -53,3 +53,48 @@ test('poll starts at the page baseline, recovers from an outage and notifies eac
     ]);
     assert.equal(alerts[0].children[0].textContent, 'Tiket baru #406 · Laptop');
 });
+
+test('dashboard poll keeps the selected scope and refreshes the queue, full-list link and counters', async () => {
+    let poll;
+    let request;
+    let replacedRows;
+    const queue = '[data-live-incidents]';
+    const linkSelector = queue + ' .lti-section a';
+    const counters = {all: {textContent: '10'}, team: {textContent: '1'}, mine: {textContent: '3'}};
+    const link = {href: '/incident?previous', getAttribute() { return this.href; }};
+    const body = {innerHTML: 'previous rows', closest: () => null, replaceWith: rows => { replacedRows = rows; }};
+    const newBody = {innerHTML: 'team rows'};
+    const fresh = {
+        querySelector: selector => ({
+            [queue]: {querySelector: () => newBody},
+            [linkSelector]: {getAttribute: () => '/incident?team'},
+        })[selector],
+        querySelectorAll: () => Object.entries({all: '11', team: '2', mine: '3'}).map(([ticketCount, textContent]) => ({
+            dataset: {ticketCount}, textContent,
+        })),
+    };
+
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/ticket-feed.js'), 'utf8'), {
+        URL, URLSearchParams, AbortSignal,
+        location: new URL('https://glpi.invalid/list?page=dashboard&scope=team'),
+        DOMParser: class { parseFromString() { return fresh; } },
+        document: {querySelector: selector => ({
+            '[data-ticket-feed]': {dataset: {ticketFeed: '/feed', view: 'dashboard', after: '12'}},
+            [queue]: {querySelector: () => body},
+            [linkSelector]: link,
+        })[selector] ?? counters[selector.split('"')[1]]},
+        window: {addEventListener() {}, scrollTo() {}},
+        setInterval: callback => { poll = callback; },
+        fetch: async url => {
+            request = new URL(url);
+            return {ok: true, json: () => ({tickets: [], after: 12, through: 12, more: false, dashboard: '<fragment>'})};
+        },
+    });
+
+    await poll();
+    assert.equal(request.searchParams.get('view'), 'dashboard');
+    assert.equal(request.searchParams.get('scope'), 'team');
+    assert.equal(replacedRows, newBody);
+    assert.equal(link.href, '/incident?team');
+    assert.deepEqual(Object.values(counters).map(counter => counter.textContent), ['11', '2', '3']);
+});

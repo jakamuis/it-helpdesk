@@ -9,4 +9,11 @@ $page = (string) ($_GET['page'] ?? 'incident');
 if (!in_array($page, ['incident','request','Computer','Monitor','Printer','users','more'], true)) { $page = 'incident'; }
 ob_start(); PluginLayananitView::header($page); $header = ob_get_clean();
 preg_match('~<aside class="lti-sidebar">.*?</aside>~s', $header, $match);
-return new Symfony\Component\HttpFoundation\JsonResponse(['sidebar' => $match[0] ?? '']);
+return new Symfony\Component\HttpFoundation\JsonResponse([
+    'sidebar' => $match[0] ?? '',
+    'ticketFeed' => Ticket::canView() ? [
+        'url' => Plugin::getWebDir('layananit') . '/front/ticket-feed.php',
+        'after' => PluginLayananitTicketFeed::baseline(),
+        'ticketUrl' => PluginLayananitView::native('/front/ticket.form.php?id='),
+    ] : null,
+]);

@@ -38,6 +38,19 @@
             }
             while (main.firstChild) content.append(main.firstChild);
             body.append(content); shell.append(body); main.append(shell);
+            if (data.ticketFeed) {
+                const alerts = document.createElement('aside');
+                alerts.className = 'lti-ticket-alerts';
+                alerts.setAttribute('aria-live', 'polite');
+                alerts.dataset.ticketFeed = data.ticketFeed.url;
+                alerts.dataset.after = data.ticketFeed.after;
+                alerts.dataset.ticketUrl = data.ticketFeed.ticketUrl;
+                alerts.dataset.view = /\/front\/ticket\.php$/.test(path) ? 'incident' : 'notifications';
+                content.prepend(alerts);
+                const live = document.createElement('script');
+                live.src = new URL('public/ticket-feed.js?v=20261119', base).href;
+                document.body.append(live);
+            }
             if (/\/front\/ticket\.form\.php$/.test(path)) {
                 const simplify = () => {
                     document.querySelectorAll('#itil-data #item-main select[name="type"]').forEach(input => {

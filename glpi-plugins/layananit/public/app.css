@@ -23,3 +23,6 @@ body:has(.lti)>.page>aside.navbar,body:has(.lti)>.page>.page-wrapper>header{disp
 .lti-ticket-alert{display:flex;align-items:start;gap:.75rem;padding:.75rem 1rem;background:var(--tblr-bg-surface,#fff);border:1px solid var(--tblr-border-color,#d9e0e9);border-radius:.5rem;box-shadow:0 .25rem 1rem #0002}
 .lti-ticket-alert a{flex:1}
 .lti-ticket-alert button{background:none;border:0;color:inherit;font-size:1.25rem;line-height:1;cursor:pointer}
+
+.lti-scopes{margin-bottom:14px}
+.lti-scopes .lti-button{gap:4px;font-variant-numeric:tabular-nums}

@@ -8,7 +8,7 @@ function plugin_init_layananit()
     if (($_GET['legacy'] ?? '') === '1' && str_ends_with($path, '/front/central.php')) { $_SESSION['layananit_legacy'] = true; $_SESSION['layananit_workspace'] = false; }
     if (str_contains($path, '/plugins/layananit/front/index.php')) { $_SESSION['layananit_workspace'] = true; $_SESSION['layananit_legacy'] = false; }
     if (!empty($_SESSION['layananit_workspace']) && ($_SESSION['glpiactiveprofile']['interface'] ?? '') === 'central') {
-        $PLUGIN_HOOKS['add_javascript']['layananit'] = ['public/workspace.js?v=20261116b'];
+        $PLUGIN_HOOKS['add_javascript']['layananit'] = ['public/workspace.js?v=20261119'];
         $native = preg_match('~/front/(ticket(?:\.form)?|computer(?:\.form)?|monitor(?:\.form)?|printer(?:\.form)?|user(?:\.form)?)\.php$~', $path);
         $plugin = preg_match('~/plugins/(itrequest|providersla)/front/(index|report)\.php$~', $path);
         if (($native || $plugin) && !isset($_GET['display_type'])) {

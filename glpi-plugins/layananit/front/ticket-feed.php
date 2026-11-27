@@ -20,9 +20,12 @@ $after = max(0, (int) ($_GET['after'] ?? 0));
 $through = isset($_GET['through']) ? (int) $_GET['through'] : null;
 $data = PluginLayananitTicketFeed::page($after, $through);
 if (($_GET['view'] ?? '') === 'dashboard') {
+    $scope = PluginLayananitTicketScope::selected($_GET['scope'] ?? null);
+    $active = PluginLayananitTicketScope::search($scope, PluginLayananitTicketScope::ACTIVE, 8);
     ob_start();
-    PluginLayananitView::incidentQueue();
-    $data['incident'] = ob_get_clean();
+    PluginLayananitView::ticketSummary($scope, $active);
+    PluginLayananitView::incidentQueue($scope, $active['rows'] ?? []);
+    $data['dashboard'] = ob_get_clean();
 }
 if (in_array($_GET['view'] ?? '', ['dashboard', 'request'], true) && PluginLayananitView::requestAvailable()) {
     ob_start();

@@ -123,7 +123,7 @@ def test_welcome_is_fast_persistent_and_does_not_create_ticket(
     middleware_app._process_chat_message("User", "welcome@lid", "HI 👋", "welcome-1")
     middleware_app._process_chat_message("User", "welcome@lid", "halo", "welcome-2")
     middleware_app._process_chat_message("User", "welcome@lid", "HI 👋", "welcome-1")
-    assert mock_waha.call_count == 1
+    assert mock_waha.call_count == 2
     assert "Selamat datang" in mock_waha.call_args.args[1]
     mock_glpi[0].assert_not_called()
     conn = _get_conn()
@@ -133,7 +133,7 @@ def test_welcome_is_fast_persistent_and_does_not_create_ticket(
     finally:
         conn.close()
     middleware_app._process_chat_message("User", "welcome@lid", "hello", "welcome-3")
-    assert mock_waha.call_count == 2
+    assert mock_waha.call_count == 3
 
 
 def test_welcome_send_failure_retries_without_losing_message(
@@ -160,6 +160,10 @@ def test_greeting_during_active_ticket_preserves_triage_context(
     middleware_app._process_chat_message("User", sender, "Hi", "active-hi")
     after = get_active_conversation(conn, sender)
     assert before == after
+    assert f"#{before['glpi_ticket_id']}" in mock_waha.call_args.args[1]
+    replies = mock_waha.call_count
+    middleware_app._process_chat_message("User", sender, "Hi", "active-hi")
+    assert mock_waha.call_count == replies
     assert mock_glpi[0].call_count == 1
     assert all(call.kwargs.get("private") for call in mock_glpi[1].call_args_list)
     assert not middleware_app._is_greeting("halo printer rusak")
@@ -658,13 +662,13 @@ def test_webhook_greeting_and_complete_report(mock_glpi, mock_waha):
     assert deliver("a1", "Halo")
     assert deliver("a1", "Halo")
     assert deliver("a2", "Pagi")
-    assert mock_waha.call_count == 1
+    assert mock_waha.call_count == 2
     mock_glpi[0].assert_not_called()
     assert deliver("a3", "Jaka - SIG Bekasi - Problem Printer")
     assert deliver("a3", "Jaka - SIG Bekasi - Problem Printer")
     assert middleware_app.title(mock_glpi[0].call_args.kwargs["fields"]) == "Jaka - SIG Bekasi - Problem Printer"
     assert mock_glpi[0].call_count == 1
-    assert mock_waha.call_count == 2
+    assert mock_waha.call_count == 3
     assert mock_waha.call_args.args[1] == "Laporan Anda sudah dicatat dengan nomor tiket #100."
 
 
@@ -769,3 +773,54 @@ def test_waha_sendtext_uses_the_mocked_http_boundary(monkeypatch):
     assert post.call_args.kwargs["json"] == {
         "chatId": "628000000001@lid", "text": "Tiket #123", "session": "default",
     }
+
+
+def test_report_opening_collects_details_without_creating_ticket(mock_glpi, mock_waha):
+    assert deliver("report-opening", "lapor lagi")
+    assert deliver("report-opening", "lapor lagi")
+    mock_glpi[0].assert_not_called()
+    assert mock_waha.call_count == 1
+    assert "kendala" in mock_waha.call_args.args[1]
+    assert deliver("report-location", "SIG Bekasi")
+    mock_glpi[0].assert_not_called()
+    assert deliver("report-issue", "Printer rusak")
+    assert mock_glpi[0].call_count == 1
+
+
+def test_new_report_opening_preserves_previous_ticket(mock_glpi, mock_waha):
+    assert deliver("old-report", "Printer rusak")
+    assert deliver("new-report-opening", "buat laporan baru")
+    assert mock_glpi[0].call_count == 1
+    conn = _get_conn()
+    assert conn.execute("SELECT COUNT(*) FROM conversations WHERE glpi_ticket_id != ''").fetchone()[0] == 1
+    conn.close()
+    assert "Selamat datang" in mock_waha.call_args.args[1]
+
+
+def test_image_without_caption_creates_ticket_and_attaches_once(mock_glpi, mock_waha, monkeypatch):
+    from webhook import handle_event
+    attach = MagicMock()
+    monkeypatch.setattr(middleware_app, "attach_media", attach)
+    event = {"event": "message", "session": "default", "payload": {
+        "id": "photo-first", "from": "photo@lid", "hasMedia": True,
+        "media": {"url": "http://localhost:3001/api/files/photo.jpg", "mimetype": "image/jpeg"},
+    }}
+    assert handle_event(event, middleware_app._process_chat_message)
+    assert handle_event(event, middleware_app._process_chat_message)
+    mock_glpi[0].assert_called_once()
+    attach.assert_called_once()
+    assert attach.call_args.args[3] == "100"
+
+
+def test_image_upload_failure_is_retried_on_existing_ticket(mock_glpi, mock_waha, monkeypatch):
+    assert deliver("photo-base", "Printer rusak", sender="photo-retry@lid")
+    attach = MagicMock(side_effect=[RuntimeError("upload failed"), None])
+    monkeypatch.setattr(middleware_app, "attach_media", attach)
+    monkeypatch.setattr(middleware_app, "is_message_retry_due", lambda *a: True)
+    monkeypatch.setattr(middleware_app, "find_followup_by_marker", lambda *a: True)
+    media = {"url": "http://localhost:3001/photo.jpg", "mimetype": "image/jpeg"}
+    assert not middleware_app._process_chat_message("User", "photo-retry@lid", "Bukti", "photo-retry", media)
+    assert middleware_app._process_chat_message("User", "photo-retry@lid", "Bukti", "photo-retry", media)
+    assert attach.call_count == 2
+    mock_glpi[0].assert_called_once()
+    mock_glpi[1].assert_called_once()

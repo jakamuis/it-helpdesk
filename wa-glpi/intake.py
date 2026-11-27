@@ -62,6 +62,15 @@ def identity_only(message):
 
 
 def extract(message, profile, previous=None):
+    # A signature belongs in requester fields, not in the issue summary.
+    signature = re.search(
+        rf"(?:--+|[–—]|\n)\s*({NAME_WORD}(?:\s+{NAME_WORD}){{0,3}}?)\s+"
+        rf"((?:SIG|SGI)\s+{NAME_WORD}(?:\s+{NAME_WORD}){{0,2}})\s*[.!]?\s*$",
+        message, re.I,
+    )
+    if signature and valid_name(signature[1]) and not ISSUE_WORDS.search(signature[1]):
+        fields = extract(message[:signature.start()].rstrip(), profile, previous)
+        return {**fields, "name": signature[1], "site": branch(signature[2])}
     parts = re.split(r"\s+-\s+", message.strip(), maxsplit=2)
     if len(parts) == 3 and valid_name(parts[0]):
         return {"name": valid_name(parts[0]), "site": branch(parts[1]),
@@ -105,7 +114,12 @@ def extract(message, profile, previous=None):
 def title(fields):
     name = (fields["name"] or "Pelapor belum diketahui")[:65]
     site = (fields["site"] or "Cabang belum diketahui").replace(" - ", " – ")[:65]
-    return f"{name} - {site} - {fields['summary'][:119]}"
+    summary = fields['summary']
+    # Also handle saved summaries and explicitly formatted reports.
+    if fields['name'] and fields['site']:
+        signature = re.escape(fields['name']) + r"\s+(?:-\s*)?" + re.escape(fields['site'])
+        summary = re.sub(r"\s*(?:--+|[–—]|\n)\s*" + signature + r"\s*[.!]?\s*$", "", summary, flags=re.I)
+    return f"{name} - {site} - {summary[:119]}"
 
 
 def confirmation(ticket_id, fields):

@@ -6,7 +6,7 @@
     const seen = new Set();
     let after = Number(alerts.dataset.after);
     let pending = false;
-    const nativeTable = '.lti-native table.search-results';
+    const nativeTable = ':is(.lti-native, .lti-native-detail) table.search-results';
     let renderedTable;
     let renderedRows;
 
@@ -110,7 +110,7 @@
     function updateRows(selector, markup) {
         const current = document.querySelector(selector);
         if (!current || !markup) return;
-        const fresh = new DOMParser().parseFromString(markup, 'text/html').querySelector(selector);
+        const fresh = markup.querySelector(selector);
         const body = current.querySelector('tbody');
         if (fresh && body.innerHTML !== fresh.querySelector('tbody').innerHTML) {
             const scroller = body.closest('.lti-scroll');
@@ -150,8 +150,10 @@
         try {
             const url = new URL(feed);
             url.searchParams.set('view', view);
-            const q = new URLSearchParams(location.search).get('q');
+            const filters = new URLSearchParams(location.search);
+            const q = filters.get('q');
             if (q) url.searchParams.set('q', q);
+            if (view === 'dashboard' && filters.has('scope')) url.searchParams.set('scope', filters.get('scope'));
             let batch;
             do {
                 url.searchParams.set('after', after);
@@ -160,8 +162,21 @@
                 after = batch.after;
                 url.searchParams.set('through', batch.through);
                 // Request the dashboard fragments only with the first batch.
-                if (batch.incident) updateRows('[data-live-incidents]', batch.incident);
-                if (batch.requests) updateRows('[data-live-requests]', batch.requests);
+                if (batch.dashboard) {
+                    const fresh = new DOMParser().parseFromString(batch.dashboard, 'text/html');
+                    updateRows('[data-live-incidents]', fresh);
+                    for (const counter of fresh.querySelectorAll('[data-ticket-count]')) {
+                        const current = document.querySelector(`[data-ticket-count="${counter.dataset.ticketCount}"]`);
+                        if (current && current.textContent !== counter.textContent) current.textContent = counter.textContent;
+                    }
+                    const linkSelector = '[data-live-incidents] .lti-section a';
+                    const link = document.querySelector(linkSelector);
+                    const href = fresh.querySelector(linkSelector)?.getAttribute('href');
+                    if (link && href && link.getAttribute('href') !== href) link.href = href;
+                }
+                if (batch.requests) {
+                    updateRows('[data-live-requests]', new DOMParser().parseFromString(batch.requests, 'text/html'));
+                }
                 url.searchParams.delete('view');
             } while (batch.more);
             if (view === 'incident') {
@@ -178,7 +193,7 @@
 
     if (view === 'incident') {
         formatNativeTitles().catch(() => {});
-        const container = document.querySelector('.lti-native');
+        const container = document.querySelector('.lti-native, .lti-native-detail');
         if (container) {
             new MutationObserver(records => {
                 if (records.some(record => [...record.addedNodes].some(node =>
